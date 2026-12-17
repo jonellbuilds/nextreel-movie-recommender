@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>NextReel: movie recommender</title>
+<style>
+:root{--bg:#eef0f7;--card:#fff;--ink:#1b1f3b;--mute:#5a6080;--hot:#c2185b;--line:#d5d9ea;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#14162a;--card:#1f2240;--ink:#eef0ff;--mute:#a7acd0;--hot:#ff6fa5;--line:#363a63}}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{max-width:900px;margin:auto;padding:24px 16px}
+h1{font:800 2.6rem/1.1 Georgia,serif;margin:0 0 4px}
+p{color:var(--mute);margin:4px 0 16px}
+input{width:100%;box-sizing:border-box;padding:12px;font:inherit;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}
+#picks{display:flex;flex-wrap:wrap;gap:8px;margin:14px 0;max-height:220px;overflow:auto}
+button{font:inherit;padding:6px 12px;border:1px solid var(--line);border-radius:20px;background:var(--card);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--hot);border-color:var(--hot);color:var(--bg)}
+#out{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px}
+article{background:var(--card);border-top:4px solid var(--hot);border-radius:8px;padding:14px}
+article h3{margin:0}article p{margin:6px 0 0;font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<h1>NextReel</h1>
+<p>Tap the movies you liked. Your recommendations update below.</p>
+<input id="q" placeholder="Search by title, genre or director" aria-label="Search movies">
+<div id="picks"></div>
+<button id="clear">Clear picks</button>
+<h2>Watch next</h2>
+<div id="out"></div>
+</main>
+<script>
+// title|year|director|tags
+const RAW=`Inception|2010|Christopher Nolan|scifi thriller heist mind
+Interstellar|2014|Christopher Nolan|scifi drama space family
+The Dark Knight|2008|Christopher Nolan|action crime thriller superhero
+The Prestige|2006|Christopher Nolan|mystery thriller drama mind
+The Matrix|1999|The Wachowskis|scifi action mind
+Blade Runner 2049|2017|Denis Villeneuve|scifi mystery drama
+Arrival|2016|Denis Villeneuve|scifi drama mind
+Dune|2021|Denis Villeneuve|scifi adventure epic
+Prisoners|2013|Denis Villeneuve|crime thriller mystery
+The Martian|2015|Ridley Scott|scifi adventure space comedy
+Gravity|2013|Alfonso Cuarón|scifi thriller space survival
+Se7en|1995|David Fincher|crime thriller mystery dark
+Fight Club|1999|David Fincher|drama thriller mind dark
+Gone Girl|2014|David Fincher|mystery thriller dark
+Shutter Island|2010|Martin Scorsese|mystery thriller mind
+The Departed|2006|Martin Scorsese|crime thriller drama
+Goodfellas|1990|Martin Scorsese|crime drama biography
+The Godfather|1972|Francis Ford Coppola|crime drama family epic
+Pulp Fiction|1994|Quentin Tarantino|crime drama comedy dark
+Parasite|2019|Bong Joon-ho|thriller drama comedy dark
+Oldboy|2003|Park Chan-wook|thriller mystery action dark
+Whiplash|2014|Damien Chazelle|drama music
+La La Land|2016|Damien Chazelle|romance music drama
+Forrest Gump|1994|Robert Zemeckis|drama romance comedy
+Back to the Future|1985|Robert Zemeckis|scifi comedy adventure
+The Shawshank Redemption|1994|Frank Darabont|drama crime friendship
+Mad Max: Fury Road|2015|George Miller|action adventure survival
+John Wick|2014|Chad Stahelski|action thriller crime
+Spider-Man: Into the Spider-Verse|2018|Persichetti, Ramsey, Rothman|animation superhero action comedy family
+Coco|2017|Lee Unkrich|animation family music
+Toy Story|1995|John Lasseter|animation family comedy friendship
+Spirited Away|2001|Hayao Miyazaki|animation fantasy adventure family
+Your Name|2016|Makoto Shinkai|animation romance fantasy
+The Grand Budapest Hotel|2014|Wes Anderson|comedy adventure crime
+Superbad|2007|Greg Mottola|comedy friendship
+Get Out|2017|Jordan Peele|horror thriller mystery
+A Quiet Place|2018|John Krasinski|horror thriller survival family
+3 Idiots|2009|Rajkumar Hirani|comedy drama friendship college
+Dangal|2016|Nitesh Tiwari|drama sports biography family
+Lagaan|2001|Ashutosh Gowariker|drama sports epic
+Zindagi Na Milegi Dobara|2011|Zoya Akhtar|comedy drama friendship adventure
+Andhadhun|2018|Sriram Raghavan|crime thriller comedy dark
+Drishyam|2015|Nishikant Kamat|crime thriller mystery family
+Tumbbad|2018|Rahi Anil Barve|horror fantasy mystery
+Baahubali: The Beginning|2015|S. S. Rajamouli|action epic fantasy
+RRR|2022|S. S. Rajamouli|action epic drama friendship
+KGF: Chapter 1|2018|Prashanth Neel|action crime drama
+Kantara|2022|Rishab Shetty|action thriller fantasy`;
+
+const movies=RAW.split('\n').map(l=>{const[t,y,d,g]=l.split('|');
+  return{t,y,d,tags:g.split(' '),f:[...g.split(' '),d]}});
+// TF-IDF: rare features (e.g. "space", a director) count for more
+const df={};movies.forEach(m=>m.f.forEach(f=>df[f]=(df[f]||0)+1));
+movies.forEach(m=>{m.v={};m.f.forEach(f=>m.v[f]=Math.log(movies.length/df[f]));
+  m.n=Math.hypot(...Object.values(m.v))});
+const cos=(a,b)=>a.f.reduce((s,f)=>s+a.v[f]*(b.v[f]||0),0)/(a.n*b.n);
+
+const $=id=>document.getElementById(id), liked=new Set();
+function el(tag,text){const e=document.createElement(tag);e.textContent=text;return e}
+function drawPicks(){
+  const q=$('q').value.toLowerCase();
+  $('picks').replaceChildren(...movies.filter(m=>(m.t+' '+m.d+' '+m.tags.join(' ')).toLowerCase().includes(q)).map(m=>{
+    const b=el('button',m.t);b.setAttribute('aria-pressed',liked.has(m));
+    b.onclick=()=>{liked.has(m)?liked.delete(m):liked.add(m);b.setAttribute('aria-pressed',liked.has(m));recommend()};
+    return b}));
+}
+function recommend(){
+  const L=[...liked];
+  if(!L.length){$('out').replaceChildren(el('p','Pick at least one movie to see suggestions.'));return}
+  const top=movies.filter(m=>!liked.has(m)).map(m=>{
+    const s=L.map(l=>[cos(m,l),l]).sort((a,b)=>b[0]-a[0]);
+    return{m,best:s[0][1],score:s.reduce((t,x)=>t+x[0],0)/L.length*.5+s[0][0]*.5}
+  }).filter(r=>r.score>0).sort((a,b)=>b.score-a.score).slice(0,8);
+  $('out').replaceChildren(...top.map(({m,best})=>{
+    const a=document.createElement('article');
+    const shared=m.f.filter(f=>best.f.includes(f));
+    a.append(el('h3',m.t),el('p',`${m.y}, directed by ${m.d}`),el('p',`Because you liked ${best.t} (${shared.join(', ')})`));
+    return a}));
+}
+$('q').oninput=drawPicks;
+$('clear').onclick=()=>{liked.clear();drawPicks();recommend()};
+drawPicks();recommend();
+</script>
+</body>
+</html>
